@@ -69,7 +69,7 @@ def _capability():
         'ok': True, 'service': 'cad-engines',
         'trimesh': _TRIMESH, 'freecad': _FREECAD,
         'importFormats': importers, 'exportFormats': exporters,
-        'nativeGeneration': {'available': _FREECAD, 'schema': 'polari.native-cad-plan.v1',
+        'nativeGeneration': {'available': _FREECAD, 'schema': 'polari.native-cad-plan.v1', 'profileSchema': 'polari.native-profile-plan.v1', 'profilePreview': _FREECAD,
                              'formats': ['fcstd'] if _FREECAD else []},
         'note': 'trimesh is the always-on baseline; FreeCAD (WITH_FREECAD='
                 '1) adds FCStd + STEP.',
@@ -274,7 +274,34 @@ def _canonical(value):
     return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False)
 
 
+def _validate_profile_plan(body):
+    from pathlib import Path
+    import analytic_profile as profile
+    fields={'schema','units','analytic_profile','recipe','generator','geometry_revision','interfaces'}
+    if not isinstance(body,dict) or set(body)!=fields or body['units']!='mm' or body['generator']!='compact-voron-deck-1':
+        raise ValueError('Unsupported native profile plan')
+    recipe=body['recipe']
+    if not isinstance(recipe,dict) or set(recipe)!={'schema','family','units','parameters','features'} or recipe['schema']!='polari.compact-part.v1' or recipe['family']!='voron-deck-panel' or recipe['units']!='mm' or recipe['features']!=[]:
+        raise ValueError('Only the bounded deck recipe is supported')
+    p=recipe['parameters']
+    if not isinstance(p,dict) or set(p)!={'thickness_mm'}:raise ValueError('Deck thickness required')
+    t=p['thickness_mm']
+    if isinstance(t,bool) or not isinstance(t,(int,float)) or not .5<=t<=12:raise ValueError('Deck thickness outside 0.5 to 12 mm')
+    raw=Path(__file__).with_name('deck_profile.json').read_bytes()
+    if hashlib.sha256(raw).hexdigest()!='d4f707427125820033edc0f816bb500f4ade827297209c4752074756f45572b3':
+        raise ValueError('Pinned worker profile mismatch')
+    expected=profile.with_length(json.loads(raw),t)
+    if profile.normalize(body['analytic_profile'])!=expected:raise ValueError('Only the pinned deck profile is supported')
+    interfaces=[dict(id='bottom',kind='plane',origin_mm=[0,0,0],axis=[0,-1,0]),dict(id='top',kind='plane',origin_mm=[0,t,0],axis=[0,1,0])]
+    if body['interfaces']!=interfaces:raise ValueError('Deck datum metadata mismatch')
+    digest=hashlib.sha256(_canonical(dict(generator=body['generator'],recipe=recipe,analytic_profile=body['analytic_profile'])).encode()).hexdigest()
+    if body['geometry_revision']!=digest:raise ValueError('Profile geometry revision mismatch')
+    return body
+
+
 def _validate_generation(body):
+    if isinstance(body,dict) and body.get('schema')=='polari.native-profile-plan.v1':
+        return _validate_profile_plan(body)
     def keys(obj, fields):
         if not isinstance(obj, dict) or set(obj) != set(fields):
             raise ValueError('Generation plan has missing or unsupported fields')
@@ -338,7 +365,12 @@ def _generate_native(body):
             # Scale exactly once here: declarative shape coordinates are cm,
             # native FreeCAD geometry and recorded semantic interfaces are mm.
             scale=10.0
-            for node in body['nodes']:
+            if body['schema']=='polari.native-profile-plan.v1':
+                import analytic_profile as profile
+                obj=doc.addObject('Part::Feature','NativeProfile')
+                obj.Shape=profile.shape(body['analytic_profile'])
+                objects['profile']=obj
+            for node in body.get('nodes',[]):
                 kind=node['kind']
                 if kind in ('box','cylinder'):
                     p=node['parameters'];center=[v*scale for v in p['center']]
@@ -359,7 +391,7 @@ def _generate_native(body):
                         obj=doc.addObject(operation,'Boolean');obj.Base=result;obj.Tool=tool;obj.Refine=True
                         result=obj
                     objects[node['id']]=result
-            result=objects[body['root']];result.Label='Generated compact solid'
+            result=objects[body.get('root','profile')];result.Label='Generated compact solid'
             metadata={'CompactRecipe':_canonical(body['recipe']),'GeometryRevision':body['geometry_revision'],
                       'InterfacesJSON':_canonical(body['interfaces']),'GenerationPlan':_canonical(body)}
             for key,value in metadata.items():
@@ -410,6 +442,30 @@ class GenerateResource:
                 resp.media=_generate_native(body)
         except Exception as exc:
             resp.status=falcon.HTTP_400;resp.media=dict(ok=False,error='Native generation failed: '+str(exc))
+
+
+class NativePreviewResource:
+    def on_post(self,req,resp):
+        try:
+            raw=req.bounded_stream.read(_GENERATION_MAX_BYTES+1)
+            if len(raw)>_GENERATION_MAX_BYTES:raise ValueError('Preview plan exceeds 64 KiB')
+            body=_validate_generation(json.loads(raw))
+            if body['schema']!='polari.native-profile-plan.v1':raise ValueError('Native preview requires a supported profile plan')
+        except (ValueError,TypeError,KeyError,OverflowError,RecursionError) as exc:
+            resp.status=falcon.HTTP_400;resp.media=dict(ok=False,error=str(exc));return
+        if not _FREECAD:
+            resp.status=falcon.HTTP_503;resp.media=dict(ok=False,error='Native FreeCAD preview unavailable');return
+        try:
+            import analytic_profile as profile
+            with _FREECAD_LOCK:
+                solid=profile.shape(body['analytic_profile'])
+                points,triangles=solid.tessellate(0.1)
+                if len(points)>200000 or len(triangles)>400000:raise ValueError('Native preview mesh exceeds limits')
+                resp.media=dict(ok=True,geometry_revision=body['geometry_revision'],
+                    plan_sha256=hashlib.sha256(_canonical(body).encode()).hexdigest(),shape_units='cm',
+                    mesh=dict(points=[[p.x/10,p.y/10,p.z/10] for p in points],triangles=[list(t) for t in triangles]))
+        except Exception as exc:
+            resp.status=falcon.HTTP_400;resp.media=dict(ok=False,error='Native preview failed: '+str(exc))
 
 
 class SystemInfoResource:
@@ -494,3 +550,4 @@ app.add_route('/system-info', SystemInfoResource())
 app.add_route('/cad/import', ImportResource())
 app.add_route('/cad/export', ExportResource())
 app.add_route('/cad/generate', GenerateResource())
+app.add_route('/cad/preview', NativePreviewResource())

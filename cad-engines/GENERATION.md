@@ -52,3 +52,35 @@ not a second set of per-family geometry formulas.
 
 This feature has been tested locally with FreeCAD 1.1.4. No container build,
 deployment or live provider round trip is implied by these tests.
+
+## Pinned deck profile operation
+
+`polari.native-profile-plan.v1` supports the Voron deck's fixed source profile
+and thickness 0.5–12 mm. `POST /cad/generate` returns the same native artifact
+contract. `POST /cad/preview` returns a tessellation of the full native solid
+at 0.1 mm deflection, converted once to renderer centimetres. Both responses
+bind to the plan SHA256 and geometry revision. No source CAD is loaded.
+
+The profile plan uses mm and includes the compact recipe, generator identity,
+analytic profile and top/bottom datum metadata. The worker checks the exact
+pinned profile, thickness, datum metadata and revision before kernel work.
+Profile edits, arbitrary paths and additional operations are refused. The same
+64 KiB request limit applies; preview output is bounded to 200,000 vertices and
+400,000 triangles. Existing v1 primitive plans retain their previous identities.
+
+`analytic_profile.py` is an unmodified copy of the existing framework adapter
+`modules/mech/custom/families/analytic_profile.py` at framework commit033474e4.
+It is packaged here because the worker image does not contain the framework.
+`deck_profile.json` is the matching source-pinned numeric input from
+`modules/mech/custom/families/profile_recipes/deck.json`, SHA256
+`d4f707427125820033edc0f816bb500f4ade827297209c4752074756f45572b3`.
+Keep the adapter and its version synchronized when upgrading; do not add a
+second curve implementation. Source PD2453242 is retained as provenance only.
+
+`deck_selftest.py` runs with the framework root and modules directory on
+PYTHONPATH. Set POLARI_DECK_SOURCE to the pinned isolated STEP to enable the
+native source-comparison test. Local acceptance exercises real Falcon backend
+and worker handlers through an in-process transport seam, actual FreeCAD
+save/reopen and source comparisons; it does not establish deployed HTTP or
+container behavior. The UI tests separately exercise stale responses and
+verified downloads. Source equivalence is not automatically shown as a badge.
