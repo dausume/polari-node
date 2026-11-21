@@ -26,7 +26,8 @@ RUN pip install --no-cache-dir \
         "trimesh[easy]==4.5.3" \
         falcon gunicorn
 
-COPY cad_service.py analytic_profile.py deck_profile.json /srv/
+COPY cad_service.py /srv/
+COPY profile_adapters /srv/profile_adapters
 
 # FreeCAD's python modules live outside site-packages — expose them.
 ENV PYTHONPATH=/usr/lib/freecad/lib:/usr/lib/freecad-python3/lib:/usr/share/freecad/Mod

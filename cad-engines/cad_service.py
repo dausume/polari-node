@@ -69,7 +69,7 @@ def _capability():
         'ok': True, 'service': 'cad-engines',
         'trimesh': _TRIMESH, 'freecad': _FREECAD,
         'importFormats': importers, 'exportFormats': exporters,
-        'nativeGeneration': {'available': _FREECAD, 'schema': 'polari.native-cad-plan.v1', 'profileSchema': 'polari.native-profile-plan.v1', 'profilePreview': _FREECAD,
+        'nativeGeneration': {'available': _FREECAD, 'schema': 'polari.native-cad-plan.v1', 'profileSchema': 'polari.native-profile-plan.v1', 'profilePreview': _FREECAD, 'railSchema': 'polari.native-rail-plan.v1',
                              'formats': ['fcstd'] if _FREECAD else []},
         'note': 'trimesh is the always-on baseline; FreeCAD (WITH_FREECAD='
                 '1) adds FCStd + STEP.',
@@ -276,7 +276,7 @@ def _canonical(value):
 
 def _validate_profile_plan(body):
     from pathlib import Path
-    import analytic_profile as profile
+    from profile_adapters import analytic_profile as profile
     fields={'schema','units','analytic_profile','recipe','generator','geometry_revision','interfaces'}
     if not isinstance(body,dict) or set(body)!=fields or body['units']!='mm' or body['generator']!='compact-voron-deck-1':
         raise ValueError('Unsupported native profile plan')
@@ -287,7 +287,7 @@ def _validate_profile_plan(body):
     if not isinstance(p,dict) or set(p)!={'thickness_mm'}:raise ValueError('Deck thickness required')
     t=p['thickness_mm']
     if isinstance(t,bool) or not isinstance(t,(int,float)) or not .5<=t<=12:raise ValueError('Deck thickness outside 0.5 to 12 mm')
-    raw=Path(__file__).with_name('deck_profile.json').read_bytes()
+    raw=(Path(__file__).with_name('profile_adapters')/'profile_recipes'/'deck.json').read_bytes()
     if hashlib.sha256(raw).hexdigest()!='d4f707427125820033edc0f816bb500f4ade827297209c4752074756f45572b3':
         raise ValueError('Pinned worker profile mismatch')
     expected=profile.with_length(json.loads(raw),t)
@@ -299,7 +299,34 @@ def _validate_profile_plan(body):
     return body
 
 
+def _validate_rail_plan(body):
+    from profile_adapters import voron_profiles
+    fields={'schema','units','rail_definition','recipe','generator','geometry_revision','interfaces'}
+    if set(body)!=fields or body['units']!='mm' or body['generator']!='compact-voron-rail-1':
+        raise ValueError('Unsupported native rail plan')
+    r=body['recipe']
+    if not isinstance(r,dict) or set(r)!={'schema','family','units','parameters','features'} or r['schema']!='polari.compact-part.v1' or r['family']!='voron-mgn7-rail' or r['units']!='mm' or r['features']!=[]:
+        raise ValueError('Only the bounded rail recipe is supported')
+    recipe=voron_profiles.default_recipe('voron-mgn7-rail');recipe['parameters']=r['parameters']
+    expected=voron_profiles.compile_recipe(recipe)
+    if body['rail_definition']!=expected or body['interfaces']!=expected['features']:
+        raise ValueError('Rail profile, cut pattern and feature identities must match the recipe')
+    digest=hashlib.sha256(_canonical(dict(generator=body['generator'],recipe=r,rail_definition=expected)).encode()).hexdigest()
+    if body['geometry_revision']!=digest:raise ValueError('Rail geometry revision mismatch')
+    return body
+
+
+def _profile_solid(body):
+    if body['schema']=='polari.native-rail-plan.v1':
+        from profile_adapters.voron_profiles import native_shape
+        return native_shape(body['rail_definition']['recipe'])
+    from profile_adapters import analytic_profile as profile
+    return profile.shape(body['analytic_profile'])
+
+
 def _validate_generation(body):
+    if isinstance(body,dict) and body.get('schema')=='polari.native-rail-plan.v1':
+        return _validate_rail_plan(body)
     if isinstance(body,dict) and body.get('schema')=='polari.native-profile-plan.v1':
         return _validate_profile_plan(body)
     def keys(obj, fields):
@@ -365,10 +392,10 @@ def _generate_native(body):
             # Scale exactly once here: declarative shape coordinates are cm,
             # native FreeCAD geometry and recorded semantic interfaces are mm.
             scale=10.0
-            if body['schema']=='polari.native-profile-plan.v1':
-                import analytic_profile as profile
+            if body['schema'] in ('polari.native-profile-plan.v1','polari.native-rail-plan.v1'):
+                from profile_adapters import analytic_profile as profile
                 obj=doc.addObject('Part::Feature','NativeProfile')
-                obj.Shape=profile.shape(body['analytic_profile'])
+                obj.Shape=_profile_solid(body)
                 objects['profile']=obj
             for node in body.get('nodes',[]):
                 kind=node['kind']
@@ -450,15 +477,15 @@ class NativePreviewResource:
             raw=req.bounded_stream.read(_GENERATION_MAX_BYTES+1)
             if len(raw)>_GENERATION_MAX_BYTES:raise ValueError('Preview plan exceeds 64 KiB')
             body=_validate_generation(json.loads(raw))
-            if body['schema']!='polari.native-profile-plan.v1':raise ValueError('Native preview requires a supported profile plan')
+            if body['schema'] not in ('polari.native-profile-plan.v1','polari.native-rail-plan.v1'):raise ValueError('Native preview requires a supported profile plan')
         except (ValueError,TypeError,KeyError,OverflowError,RecursionError) as exc:
             resp.status=falcon.HTTP_400;resp.media=dict(ok=False,error=str(exc));return
         if not _FREECAD:
             resp.status=falcon.HTTP_503;resp.media=dict(ok=False,error='Native FreeCAD preview unavailable');return
         try:
-            import analytic_profile as profile
+            from profile_adapters import analytic_profile as profile
             with _FREECAD_LOCK:
-                solid=profile.shape(body['analytic_profile'])
+                solid=_profile_solid(body)
                 points,triangles=solid.tessellate(0.1)
                 if len(points)>200000 or len(triangles)>400000:raise ValueError('Native preview mesh exceeds limits')
                 resp.media=dict(ok=True,geometry_revision=body['geometry_revision'],

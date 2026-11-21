@@ -68,10 +68,10 @@ Profile edits, arbitrary paths and additional operations are refused. The same
 64 KiB request limit applies; preview output is bounded to 200,000 vertices and
 400,000 triangles. Existing v1 primitive plans retain their previous identities.
 
-`analytic_profile.py` is an unmodified copy of the existing framework adapter
+`profile_adapters/analytic_profile.py` is an unmodified copy of the existing framework adapter
 `modules/mech/custom/families/analytic_profile.py` at framework commit033474e4.
 It is packaged here because the worker image does not contain the framework.
-`deck_profile.json` is the matching source-pinned numeric input from
+`profile_adapters/profile_recipes/deck.json` is the matching source-pinned numeric input from
 `modules/mech/custom/families/profile_recipes/deck.json`, SHA256
 `d4f707427125820033edc0f816bb500f4ade827297209c4752074756f45572b3`.
 Keep the adapter and its version synchronized when upgrading; do not add a
@@ -84,3 +84,31 @@ and worker handlers through an in-process transport seam, actual FreeCAD
 save/reopen and source comparisons; it does not establish deployed HTTP or
 container behavior. The UI tests separately exercise stale responses and
 verified downloads. Source equivalence is not automatically shown as a badge.
+
+## Full-profile rail operation
+
+`polari.native-rail-plan.v1` adds the source-specific Voron MGN7 rail. Its compact
+recipe exposes length, first station, pitch and integer count. The backend and
+worker independently compile the same pinned definition. The worker refuses a
+mismatch in the analytic profile, cut pattern, feature metadata or revision.
+Default length150 mm has ten stations at5+15*i mm. Supported counts1..32 and
+lengths10..500 mm must also satisfy strict end containment and entry separation.
+Cross-section and bore/counterbore/chamfer dimensions remain fixed.
+
+The full native shape is built by `profile_adapters.voron_profiles.native_shape`
+using the existing `source_features` CSG interpreter and analytic profile adapter.
+The rail Matrix envelope is never used for its preview. The source-feature builder
+now optionally omits Matrix emission for native-only workers; its CSG rows are
+identical to the original path, checked by regression. All three adapters are
+byte-identical copies of framework `modules/mech/custom/families` files; recipes
+are copied from its `profile_recipes` directory. This shared package also serves
+the deck operation, preserving deck plans and revisions.
+
+Run `rail_selftest.py` with framework root/modules on PYTHONPATH, FreeCAD available,
+and POLARI_RAIL_SOURCE set to the pinned isolated rail STEP for source checks.
+Tests include byte-for-byte adapter synchronization, native/equation CSG parity,
+independent plan validation, full source match, synchronized edits and restore,
+equal-volume moved-hole refusal, and native1-hole/10mm and32-hole/500mm boundaries.
+No native generation or preview reads source CAD. User-supplied code and source
+paths are never accepted. Preview and download have the same scoped evidence and
+revision contracts as the deck; no physical qualification is inferred.
