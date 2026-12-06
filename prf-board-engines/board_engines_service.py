@@ -38,7 +38,9 @@ ENGINES = {'avr-gcc': 'avr-gcc', 'avr-objcopy': 'avr-objcopy', 'avr-size': 'avr-
            # ARGV-only with the project files round-tripped; the script's outputs land beside the inputs, so they come back)
            'make': 'make', 'cmake': 'cmake',
            # hal-4 (2026-11-13): the RISC-V C compiler (multilib rv32 / rv64), for generated HAL headers and RISC-V firmware
-           'riscv-gcc': 'riscv64-unknown-elf-gcc'}
+           'riscv-gcc': 'riscv64-unknown-elf-gcc',
+           # 2026-12-06: the SPICE engine of the electrical checks, batch mode (`ngspice -b <deck>`), for a device with no ngspice of its own
+           'ngspice': 'ngspice'}
 VERSION_ARGS = {'avrdude': ['-?'], 'simavr': ['--list-cores'], 'avr-twin': None}
 #: the ceiling for ONE /run's outputs — files + stdout + stderr together (WORKER_MAX_MB, default 16 MB). Until sc-2 the
 #: worker kept only the last 20 000 characters of stdout/stderr, so `avr-objdump -d` of the UNO firmware (≈ 87 kB) lost
@@ -55,7 +57,7 @@ def _version(engine):
     args = VERSION_ARGS.get(engine, ['--version'])
     if args is None:
         return 'built in this image against libsimavr (dpkg: %s)' % _dpkg('libsimavr2')
-    if engine in ('avrdude', 'simavr'):
+    if engine in ('avrdude', 'simavr', 'ngspice'):   # ngspice --version opens with a line of stars: the package version says it plainly
         return 'dpkg %s' % _dpkg(engine)
     try:
         r = subprocess.run([b] + args, capture_output=True, text=True, timeout=20)

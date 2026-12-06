@@ -10,6 +10,7 @@ toolchain, its flasher and its twin in ONE image, from Debian 13 (trixie) packag
 | `simavr` + `libsimavr2` | 1.6+dfsg-3+b3 | GPL-3.0 | the AVR simulator |
 | `polari-avr-twin` (built here, `polari_avr_twin.c` + `twin_forcing.c` + `twin_scenario_io.c`) | — | GPL-3.0 (links libsimavr) | simavr with USART0 ↔ TCP, the ADC0 stimulus (mV; brd-fi: ADC1..5 held via `--adc-mv CH=MV`), the PORTB5 trace, `--bench`, `--state-size`; **sc-0/sc-1**: the scenario flags (below) |
 | `pyvcd` 0.5.0 + `polari-vcd-window` (`polari_vcd_window.py`) | PyPI wheel, sha256 `dec595b7…894d` | MIT | sc-0: reads the twin's VCD into the "cycles around the fault" rows (trixie has no `python3-pyvcd`; the wheel is installed by hash in the build stage) |
+| `ngspice` | 44.2+ds-1 | BSD-3-Clause (ngspice's own; the package's copyright file lists parts under GPL-2+, LGPL-2, BSD-4-clause, PostgreSQL, Expat, CC-BY-SA-4.0 and public domain); run as a program, never linked | 2026-12-06: the SPICE engine of the electrical checks, batch mode. The framework uses it only on a device with no ngspice of its own (`electrodevice.custom.spice_run`) |
 | `make`, `python3-falcon`, `gunicorn` | trixie | GPL-3.0+ / Apache-2.0 / MIT | the template Makefile; the `/capability` + `/run` worker |
 
 Base: `debian:trixie-slim@sha256:a99cfc517144bc59b1978475ec53b46ecabec7e43635402ee5b77cc54cd1b20a`. Every tool is a
