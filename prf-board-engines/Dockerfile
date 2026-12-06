@@ -16,6 +16,14 @@
 #   + binutils-riscv64-unknown-elf      binutils GPL-3.0+                                                 multilib rv32i..rv32imafdc / rv64i..rv64imafc (Hazard3, VexRiscv,
 #     2.44-3+7+b1                                                                                         the C3, rv64 later); .deb sha256 c5637d33...8295dc (trixie pool)
 #   make (GPL-3.0+) so the template Makefile also runs in the image
+#   ngspice 44.2+ds-1                   BSD-3-Clause (ngspice's own licence; /usr/share/doc/ngspice/        2026-12-06 (the user's ruling: ngspice lives in an engine image): the SPICE
+#                                       copyright, read in the built image, lists parts under GPL-2+,      engine of the electrical checks (net-current, the circuit states). The framework
+#                                       LGPL-2, BSD-4-clause, PostgreSQL, Expat, CC-BY-SA-4.0 and
+#                                       public domain), Debian main; run as a program, never linked
+#                                                                                                         asks for it here only when the device has no ngspice of its own
+#                                                                                                         (electrodevice.custom.spice_run: NGSPICE_BIN, the PATH, ~/tools, THEN this image
+#                                                                                                         or this worker); .deb sha256 4d76721d...e4d24e (trixie pool). Batch mode only:
+#                                                                                                         the X libraries it depends on arrive with it and are never used
 #   python3-falcon + gunicorn           Apache-2.0 / MIT                                                  the /capability + /run worker
 #   python3-websockets 15.0.1-1         BSD-3-Clause (trixie package, pure Python)                        td-0 (TWIN_DOOR_PLAN.md): twin_door.py, the WebSocket door to twin sessions;
 #                                                                                                         the SAME image runs it as its own container (`python3 /srv/twin_door.py`, :9864)
@@ -24,6 +32,7 @@
 #   docker run --rm -p 9830:9830 prf-board-engines:trixie                         # the worker
 #   docker run --rm -p 9864:9864 -e TWIN_DOOR_WORKER=http://<worker>:9830 prf-board-engines:trixie python3 /srv/twin_door.py   # the twin door
 #   docker run --rm -v $PWD:/w -w /w prf-board-engines:trixie avr-gcc --version   # one engine, CLI style
+#   docker run --rm -v $PWD:/w -w /w prf-board-engines:trixie ngspice -b deck.cir # a SPICE deck in batch mode
 # Versions are printed at build time (the last RUN) and served by GET /capability.
 ARG BASE=debian:trixie-slim@sha256:a99cfc517144bc59b1978475ec53b46ecabec7e43635402ee5b77cc54cd1b20a
 
@@ -43,6 +52,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \
     && dpkg-query -W -f '${Package} ${Version}\n' gcc-avr binutils-avr avr-libc avrdude simavr libsimavr2 python3-falcon gunicorn python3-websockets \
         gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf
+# its own layer, after the toolchains: adding it leaves their layer as it was built
+RUN apt-get update && apt-get install -y --no-install-recommends ngspice=44.2+ds-1 \
+    && rm -rf /var/lib/apt/lists/* \
+    && dpkg-query -W -f '${Package} ${Version}\n' ngspice && ngspice --version | grep -m1 'ngspice-'
 COPY --from=twin-build /src/polari-avr-twin /usr/local/bin/polari-avr-twin
 COPY --from=twin-build /opt/pyvcd/ /usr/lib/python3/dist-packages/
 COPY polari_vcd_window.py /usr/local/bin/polari-vcd-window
