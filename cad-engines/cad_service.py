@@ -50,6 +50,16 @@ _FREECAD_IMPORT = ('fcstd', 'step', 'stp', 'iges', 'igs')
 _FREECAD_EXPORT = ('step', 'stp', 'fcstd', 'iges')
 
 
+def _centre(shape):
+    """A STEP or IGES file reads as a Compound, which has no CenterOfMass
+    (only a Solid has): fall back to the centre of gravity, then the box."""
+    try:
+        c = shape.CenterOfMass
+    except AttributeError:
+        c = getattr(shape, 'CenterOfGravity', None) or shape.BoundBox.Center
+    return [float(c.x), float(c.y), float(c.z)]
+
+
 def _capability():
     importers = list(_TRIMESH_IMPORT) if _TRIMESH else []
     exporters = list(_TRIMESH_EXPORT) if _TRIMESH else []
@@ -141,8 +151,9 @@ class ImportResource:
                 doc = FreeCAD.openDocument(path)
                 shapes = [o.Shape for o in doc.Objects
                           if hasattr(o, 'Shape')]
-                shape = shapes[0] if shapes else Part.Shape()
+                shape = shapes[0].copy() if shapes else Part.Shape()
                 params = {'freecadObjects': [o.Name for o in doc.Objects]}
+                FreeCAD.closeDocument(doc.Name)
             else:
                 shape.read(path)
                 params = {}
@@ -157,8 +168,7 @@ class ImportResource:
                 'volume': float(shape.Volume),
                 'bbox': [[bb.XMin, bb.XMax], [bb.YMin, bb.YMax],
                          [bb.ZMin, bb.ZMax]],
-                'centroid': [shape.CenterOfMass.x, shape.CenterOfMass.y,
-                             shape.CenterOfMass.z],
+                'centroid': _centre(shape),
                 'meshPoints': verts, 'triangles': faces,
                 'parametricParams': params,
             }
@@ -239,8 +249,16 @@ class ExportResource:
             with tempfile.NamedTemporaryFile(suffix=f'.{fmt}',
                                              delete=False) as fh:
                 path = fh.name
-            shape.exportStep(path) if fmt in ('step', 'stp') \
-                else shape.exportBrep(path)
+            if fmt in ('step', 'stp'):
+                shape.exportStep(path)
+            elif fmt == 'iges':
+                shape.exportIges(path)
+            else:  # fcstd: a real FreeCAD document holding the one shape
+                doc = FreeCAD.newDocument('export')
+                doc.addObject('Part::Feature', 'Shape').Shape = shape
+                doc.recompute()
+                doc.saveAs(path)
+                FreeCAD.closeDocument(doc.Name)
             with open(path, 'rb') as fh:
                 data = fh.read()
             os.unlink(path)
