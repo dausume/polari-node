@@ -1,0 +1,57 @@
+# ==============================================================================
+# cad-engines, built around FreeCAD's own AppImage (iwd-1, the owner's ruling 4)
+# ==============================================================================
+# The plain Dockerfile's WITH_FREECAD=1 takes Debian's FreeCAD (0.20). This
+# recipe takes the release the mech work was written against: the AppImage
+# from FreeCAD's release page, unpacked INSIDE the build (never run on the
+# host, no FUSE needed) and checked against its published sha256 first.
+#
+# The AppImage carries its own Python 3.11 (with pip and numpy), and FreeCAD's
+# modules only load into that one. So the service runs under the AppImage's
+# Python, and trimesh, falcon and gunicorn are installed with the AppImage's
+# own pip, held to the numpy FreeCAD was built with.
+#
+# Build (the AppImage must be in the build context, the build fetches nothing
+# of FreeCAD's by itself):
+#   docker build -f Dockerfile.appimage -t polari/cad-engines:freecad-1.1.4 .
+# A newer FreeCAD: put its AppImage in the context and pass both build-args.
+# ==============================================================================
+ARG FREECAD_APPIMAGE=FreeCAD_1.1.4-Linux-x86_64-py311.AppImage
+ARG FREECAD_SHA256=f6dc6ba676e5ac96a565ebc8d657232f94c6158e85b4352141bd1a46f6b43434
+
+# ---- stage 1: check and unpack the AppImage ---------------------------------
+FROM python:3.12-slim AS unpack
+ARG FREECAD_APPIMAGE
+ARG FREECAD_SHA256
+COPY ${FREECAD_APPIMAGE} /tmp/freecad.AppImage
+RUN echo "${FREECAD_SHA256}  /tmp/freecad.AppImage" | sha256sum -c - \
+    && chmod +x /tmp/freecad.AppImage \
+    && cd /opt && /tmp/freecad.AppImage --appimage-extract > /dev/null \
+    && mv squashfs-root freecad \
+    && rm /tmp/freecad.AppImage
+
+# ---- stage 2: the worker ----------------------------------------------------
+# python:3.12-slim is only the Debian userland here (the same base the plain
+# recipe pulls); its own Python is not used.
+FROM python:3.12-slim
+RUN apt-get update -qq \
+    && apt-get install -y -qq --no-install-recommends libgl1 libglu1-mesa \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=unpack /opt/freecad /opt/freecad
+RUN /opt/freecad/usr/bin/python -c "import numpy; print('numpy==' + numpy.__version__)" > /tmp/held.txt \
+    && /opt/freecad/usr/bin/python -m pip install --no-cache-dir -c /tmp/held.txt \
+        "trimesh[easy]==4.5.3" falcon gunicorn \
+    && rm /tmp/held.txt
+
+COPY cad_service.py /srv/cad_service.py
+
+# FreeCAD's modules (FreeCAD.so, Part, Mesh) live in usr/lib of the AppImage.
+ENV PYTHONPATH=/opt/freecad/usr/lib \
+    QT_QPA_PLATFORM=offscreen \
+    HOME=/tmp
+
+EXPOSE 9600
+CMD ["/opt/freecad/usr/bin/python", "-m", "gunicorn", "--chdir", "/srv", \
+     "--bind", "0.0.0.0:9600", "--workers", "2", "--timeout", "300", \
+     "cad_service:app"]
