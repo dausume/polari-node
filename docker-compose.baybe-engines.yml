@@ -5,7 +5,7 @@
 # experiment_optimization's exo-recommend runs on whatever device the topology
 # assigns while the core keeps the rows. Mirrors torch-engines. The backend
 # delegates through modules/experiment_optimization/custom/baybe_engine.py -
-# ladder: BAYBE_ENGINES_URL knob wins; else `import baybe` in the framework
+# ladder: BAYESOPT_ENGINES_URL knob wins; else `import baybe` in the framework
 # process (never on the Alpine node image - no musl torch wheel); else the isle
 # binding `baybe` / the topology's provider (ModuleAssignment
 # experiment_optimization.engines@<instance>,

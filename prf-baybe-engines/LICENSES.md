@@ -6,8 +6,8 @@ build time has not been audited line by line (owed: `pip-licenses` in the built 
 
 | Component | Version / pin | Licence | Verdict |
 |---|---|---|---|
-| BayBE | `baybe==0.15.2` (ARG BAYBE_VERSION) | Apache-2.0 | tool - fine |
-| PyTorch (CPU wheel) | `torch==2.14.0+cpu` from https://download.pytorch.org/whl/cpu (ARG TORCH_VERSION) | BSD-3-Clause | tool - fine |
+| BayBE | `baybe==0.15.2` (ARG PIN_BAYBE) | Apache-2.0 | tool - fine |
+| PyTorch (CPU wheel) | `torch==2.14.0+cpu` from https://download.pytorch.org/whl/cpu (ARG PIN_TORCH) | BSD-3-Clause | tool - fine |
 | BoTorch, GPyTorch, linear_operator (pulled by BayBE) | pip, resolved at build | MIT | fine |
 | pandas, numpy, scipy, scikit-learn (pulled by BayBE) | pip, resolved at build | BSD-3-Clause | fine |
 | falcon, gunicorn, psutil (the worker's HTTP + system-info) | pip, latest at build | Apache-2.0 / MIT / BSD-3 | fine |
