@@ -11,7 +11,7 @@ device the topology assigns while the core keeps the rows. A separate process: n
     # from polari-rf-node: docker compose -p baybe-engines -f docker-compose.baybe-engines.yml up -d --build
 
 The framework resolves BayBE through `polari-framework/modules/experiment_optimization/custom/baybe_engine.py`:
-`BAYBE_ENGINES_URL` knob (always, or refusal) -> `import baybe` in the framework process (never on the Alpine node
+`BAYESOPT_ENGINES_URL` knob (always, or refusal) -> `import baybe` in the framework process (never on the Alpine node
 image: no musl torch wheel) -> the isle binding `baybe`, then the topology's provider `experiment_optimization.engines`
 (`pol allocate experiment_optimization.engines <instance>`) -> an honest refusal.
 
@@ -22,3 +22,9 @@ and `WORKER_MAX_BATCH`.
 
 Not yet done: the image has not been built or run on the isle from this source; the service was exercised in a
 host Python with the same pinned versions.
+
+## Keep-alive
+
+The isle agent drops a proxied request that sends no byte for 60 s. A `/recommend` that is not over after
+`WORKER_KEEPALIVE_S` (default 20; 0 = never) answers 200 as a stream: one space per interval, then the same JSON. A
+refusal met after the stream began is said in the body (`ok` false, `error`, `status`). Test: `python3 test_keepalive.py`.
