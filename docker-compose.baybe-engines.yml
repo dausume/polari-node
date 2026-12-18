@@ -1,0 +1,32 @@
+# ==============================================================================
+# docker-compose.baybe-engines.yml - the BayBE engines worker (prf-baybe-engines)
+# ==============================================================================
+# BayBE on a pinned CPU PyTorch behind one JSON API (:9890), so
+# experiment_optimization's exo-recommend runs on whatever device the topology
+# assigns while the core keeps the rows. Mirrors torch-engines. The backend
+# delegates through modules/experiment_optimization/custom/baybe_engine.py -
+# ladder: BAYBE_ENGINES_URL knob wins; else `import baybe` in the framework
+# process (never on the Alpine node image - no musl torch wheel); else the isle
+# binding `baybe` / the topology's provider (ModuleAssignment
+# experiment_optimization.engines@<instance>,
+# `pol allocate experiment_optimization.engines <inst>`); else an honest refusal.
+#
+#   docker compose -p baybe-engines -f docker-compose.baybe-engines.yml up -d --build
+# ==============================================================================
+
+networks:
+  polari-link:
+    external: true
+
+services:
+  baybe-engines:
+    build:
+      context: ./prf-baybe-engines
+    image: prf-baybe-engines:bookworm
+    container_name: prf-baybe-engines
+    restart: unless-stopped
+    networks:
+      - polari-link
+    ports:
+      - "9890:9890"
+    mem_limit: 2000m
