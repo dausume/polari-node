@@ -10,8 +10,8 @@ else an honest refusal.
   GET  /system-info  res-1 shape (cpu/mem) like the other workers
   POST /recommend    one problem (baybe_solve.py: parameters, candidates, targets, measurements, batch size, seed)
                      -> {ok, recommendations, engine_version, cost}
-                     One fixed call, no arbitrary code. The problem size is capped (BAYBE_MAX_CANDIDATES,
-                     BAYBE_MAX_MEASUREMENTS, BAYBE_MAX_BATCH) so a request cannot exhaust the worker. Stateless: the
+                     One fixed call, no arbitrary code. The problem size is capped (WORKER_MAX_CANDIDATES,
+                     WORKER_MAX_MEASUREMENTS, WORKER_MAX_BATCH) so a request cannot exhaust the worker. Stateless: the
                      campaign is rebuilt from the problem on every call; nothing is kept.
 """
 import os
@@ -21,9 +21,9 @@ import falcon
 
 from baybe_solve import CONTRACT, solve
 
-MAX_CANDIDATES = int(os.environ.get('BAYBE_MAX_CANDIDATES', '200000'))
-MAX_MEASUREMENTS = int(os.environ.get('BAYBE_MAX_MEASUREMENTS', '20000'))
-MAX_BATCH = int(os.environ.get('BAYBE_MAX_BATCH', '200'))
+MAX_CANDIDATES = int(os.environ.get('WORKER_MAX_CANDIDATES', '200000'))
+MAX_MEASUREMENTS = int(os.environ.get('WORKER_MAX_MEASUREMENTS', '20000'))
+MAX_BATCH = int(os.environ.get('WORKER_MAX_BATCH', '200'))
 
 
 def _process_block():
@@ -87,13 +87,13 @@ class Recommend:
         except (TypeError, ValueError):
             return _refuse(resp, falcon.HTTP_422, 'batch_size must be a whole number')
         if cands is not None and (not isinstance(cands, list) or len(cands) > MAX_CANDIDATES):
-            return _refuse(resp, falcon.HTTP_413, 'candidates must be a list of at most BAYBE_MAX_CANDIDATES %d'
+            return _refuse(resp, falcon.HTTP_413, 'candidates must be a list of at most WORKER_MAX_CANDIDATES %d'
                            % MAX_CANDIDATES)
         if not isinstance(meas, list) or len(meas) > MAX_MEASUREMENTS:
-            return _refuse(resp, falcon.HTTP_413, 'measurements must be a list of at most BAYBE_MAX_MEASUREMENTS %d'
+            return _refuse(resp, falcon.HTTP_413, 'measurements must be a list of at most WORKER_MAX_MEASUREMENTS %d'
                            % MAX_MEASUREMENTS)
         if not 1 <= batch <= MAX_BATCH:
-            return _refuse(resp, falcon.HTTP_413, 'batch_size must be 1..BAYBE_MAX_BATCH %d' % MAX_BATCH)
+            return _refuse(resp, falcon.HTTP_413, 'batch_size must be 1..WORKER_MAX_BATCH %d' % MAX_BATCH)
         try:
             t0 = time.perf_counter()
             out = solve(p)
