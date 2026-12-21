@@ -16,8 +16,8 @@ lies about what is installed):
                          triangles, parametricParams}
   POST /cad/export   {format, meshPoints, triangles}
                      -> {ok, format, filename, contentType, contentBase64}
-  POST /mech/assembly-build {specs, worker_sha256}     (mj-3, FreeCAD + the framework's assembly_worker baked in)
-                     -> {ok, results{key: props, stl_b64, brep_b64, sha256s}, freecad_version, worker_sha256}
+  POST /mech/assembly-build {specs, build_code_sha}     (mj-3, FreeCAD + the framework's assembly_worker baked in)
+                     -> {ok, results{key: props, stl_b64, brep_b64, sha256s}, freecad_version, build_code_sha}
 
 Baseline (always): trimesh imports STL/OBJ/PLY/GLTF/GLB and exports
 STL/OBJ/GLB/three.js-JSON. FreeCAD (build-arg WITH_FREECAD=1) adds FCStd
@@ -375,7 +375,11 @@ def _mech_capability():
         return {'available': False, 'why': 'FreeCAD %s; framework worker %s' % (
             'present' if _FREECAD else 'absent', 'present' if os.path.exists(MECH_WORKER) else 'absent')}
     sha_path = os.path.join(FRAMEWORK, 'FRAMEWORK_SHA')
-    return {'available': True, 'worker_sha256': _sha_file(MECH_WORKER),
+    mods = os.path.join(FRAMEWORK, 'modules')
+    if mods not in sys.path:
+        sys.path.insert(0, mods)
+    from mech.custom.freecad.build_code import build_code_sha
+    return {'available': True, 'build_code_sha': build_code_sha(mods), 'worker_sha256': _sha_file(MECH_WORKER),
             'framework_sha': open(sha_path).read().strip() if os.path.exists(sha_path) else 'not recorded'}
 
 
@@ -410,9 +414,10 @@ def _mech_build(specs):
 
 
 class MechAssemblyBuildResource:
-    """POST {specs: {key: spec}, worker_sha256} -> per key the B-rep props (volume, centre of mass, inertia, area,
+    """POST {specs: {key: spec}, build_code_sha} -> per key the B-rep props (volume, centre of mass, inertia, area,
     box), the STL and BREP bytes (base64, with their sha256) and the tessellation. One fixed call, no code from the
-    caller; the specs are data for the framework's own build_spec. A caller whose worker differs is refused (409)."""
+    caller; the specs are data for the framework's own build_spec. A caller whose build code (build_code.BUILD_FILES)
+    differs is refused (409); an unrelated framework change does not matter."""
 
     def on_post(self, req, resp):
         cap = _mech_capability()
@@ -430,11 +435,12 @@ class MechAssemblyBuildResource:
             resp.status = falcon.HTTP_413
             resp.media = {'ok': False, 'error': 'at most WORKER_MAX_SPECS %d specs' % MECH_MAX_SPECS}
             return
-        want = body.get('worker_sha256')
-        if want != cap['worker_sha256']:
+        want = body.get('build_code_sha')
+        if want != cap['build_code_sha']:             # the build's own files only (build_code.BUILD_FILES)
             resp.status = falcon.HTTP_409
-            resp.media = {'ok': False, 'error': 'the caller\'s assembly_worker (%s) is not this engine\'s (%s): '
-                                                'rebuild the image from the same framework' % (want, cap['worker_sha256'])}
+            resp.media = {'ok': False, 'error': 'the caller\'s build code (%s) is not this engine\'s (%s): rebuild '
+                                                'the image (sync-framework.sh) from a framework with the same build '
+                                                'files' % (want, cap['build_code_sha'])}
             return
         done = {}
         job = threading.Thread(target=lambda: done.update(zip(('status', 'media'), _mech_build(specs))), daemon=True)
