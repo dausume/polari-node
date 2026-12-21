@@ -13,6 +13,7 @@
 #
 # Build (the AppImage must be in the build context, the build fetches nothing
 # of FreeCAD's by itself):
+#   ./sync-framework.sh ../polari-framework      # mj-3: bake the framework's mech code (/mech/assembly-build)
 #   docker build -f Dockerfile.appimage -t polari/cad-engines:freecad-1.1.4 .
 # A newer FreeCAD: put its AppImage in the context and pass both build-args.
 # ==============================================================================
@@ -45,6 +46,10 @@ RUN /opt/freecad/usr/bin/python -c "import numpy; print('numpy==' + numpy.__vers
     && rm /tmp/held.txt
 
 COPY cad_service.py /srv/cad_service.py
+# mj-3: the framework's mech code the /mech/assembly-build route runs (assembly_worker.py + the family builders),
+# copied into the context by ./sync-framework.sh with the commit it came from (framework/FRAMEWORK_SHA). Callers
+# check the worker's sha256, so the image must be rebuilt when the framework's worker changes.
+COPY framework /srv/framework
 
 # FreeCAD's modules (FreeCAD.so, Part, Mesh) live in usr/lib of the AppImage.
 ENV PYTHONPATH=/opt/freecad/usr/lib \

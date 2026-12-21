@@ -16,6 +16,8 @@ lies about what is installed):
                          triangles, parametricParams}
   POST /cad/export   {format, meshPoints, triangles}
                      -> {ok, format, filename, contentType, contentBase64}
+  POST /mech/assembly-build {specs, worker_sha256}     (mj-3, FreeCAD + the framework's assembly_worker baked in)
+                     -> {ok, results{key: props, stl_b64, brep_b64, sha256s}, freecad_version, worker_sha256}
 
 Baseline (always): trimesh imports STL/OBJ/PLY/GLTF/GLB and exports
 STL/OBJ/GLB/three.js-JSON. FreeCAD (build-arg WITH_FREECAD=1) adds FCStd
@@ -23,8 +25,13 @@ import + STEP/FCStd export; it also covers STEP import.
 """
 
 import base64
+import hashlib
 import io
 import json
+import os
+import subprocess
+import sys
+import threading
 
 import falcon
 
@@ -70,6 +77,7 @@ def _capability():
         'ok': True, 'service': 'cad-engines',
         'trimesh': _TRIMESH, 'freecad': _FREECAD,
         'importFormats': importers, 'exportFormats': exporters,
+        'mechAssemblyBuild': _mech_capability(),
         'note': 'trimesh is the always-on baseline; FreeCAD (WITH_FREECAD='
                 '1) adds FCStd + STEP.',
         # res-2: declared resource footprint (labeled; res-3 measures).
@@ -345,8 +353,118 @@ class SystemInfoResource:
         }}]
 
 
+# ---- mj-3: mech's B-rep build on the isle (Dustin 2026-12-21: "The freecad should be pointing to the freecad engine
+# on the isle or freecad app bound to the isle, because this is meant to be isle functionality done via polari") ----
+#: the framework's own code, baked into the image (or mounted) from the rf-node's polari-framework: the build runs the
+#: SAME assembly_worker.py the framework runs locally, so the caller checks its sha256 (CONTRACT, like baybe_solve)
+FRAMEWORK = os.environ.get('POLARI_FRAMEWORK_DIR', '/srv/framework')
+MECH_WORKER = os.path.join(FRAMEWORK, 'modules', 'mech', 'custom', 'freecad', 'assembly_worker.py')
+MECH_CACHE = os.environ.get('MECH_BUILD_CACHE', '/tmp/mech-build-cache')
+MECH_MAX_SPECS = int(os.environ.get('WORKER_MAX_SPECS', '400'))
+KEEPALIVE_S = float(os.environ.get('WORKER_KEEPALIVE_S', '20'))
+_MECH_LOCK = threading.Lock()
+
+
+def _sha_file(path):
+    with open(path, 'rb') as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def _mech_capability():
+    if not (_FREECAD and os.path.exists(MECH_WORKER)):
+        return {'available': False, 'why': 'FreeCAD %s; framework worker %s' % (
+            'present' if _FREECAD else 'absent', 'present' if os.path.exists(MECH_WORKER) else 'absent')}
+    sha_path = os.path.join(FRAMEWORK, 'FRAMEWORK_SHA')
+    return {'available': True, 'worker_sha256': _sha_file(MECH_WORKER),
+            'framework_sha': open(sha_path).read().strip() if os.path.exists(sha_path) else 'not recorded'}
+
+
+def _mech_build(specs):
+    """One build through the framework's assembly_worker (its own process, the same interpreter) -> (status, media)."""
+    req = {'op': 'build', 'id': 1, 'specs': specs, 'cache_dir': MECH_CACHE}
+    with _MECH_LOCK:                                  # one FreeCAD build at a time per worker process
+        p = subprocess.run([sys.executable, '-u', MECH_WORKER, '--server'], cwd='/tmp', capture_output=True,
+                           input=(json.dumps(req) + '\n' + json.dumps({'op': 'version', 'id': 2}) + '\n'
+                                  + json.dumps({'op': 'shutdown', 'id': 3}) + '\n').encode(), timeout=3600)
+    msgs = {}
+    for line in p.stdout.decode('utf-8', 'replace').splitlines():
+        if line.startswith('@@ASM '):
+            m = json.loads(line[6:])
+            msgs[m.get('id')] = m
+    if 1 not in msgs or 'error' in msgs[1]:
+        return falcon.HTTP_422, {'ok': False, 'error': 'the build failed: %s' % (
+            msgs.get(1, {}).get('error') or p.stderr.decode('utf-8', 'replace')[-800:])}
+    out = {}
+    for key, r in msgs[1]['result'].items():
+        if 'error' in r:
+            out[key] = r
+            continue
+        r = dict(r)
+        for ext in ('stl', 'brep'):
+            data = open(r.pop(ext), 'rb').read()
+            r[ext + '_b64'] = base64.b64encode(data).decode('ascii')
+            r[ext + '_sha256'] = hashlib.sha256(data).hexdigest()
+        out[key] = r
+    return falcon.HTTP_200, {'ok': True, 'results': out, 'freecad_version': msgs.get(2, {}).get('result', {}).get(
+        'version'), **_mech_capability()}
+
+
+class MechAssemblyBuildResource:
+    """POST {specs: {key: spec}, worker_sha256} -> per key the B-rep props (volume, centre of mass, inertia, area,
+    box), the STL and BREP bytes (base64, with their sha256) and the tessellation. One fixed call, no code from the
+    caller; the specs are data for the framework's own build_spec. A caller whose worker differs is refused (409)."""
+
+    def on_post(self, req, resp):
+        cap = _mech_capability()
+        if not cap['available']:
+            resp.status = falcon.HTTP_503
+            resp.media = {'ok': False, 'error': 'mech assembly build is not available here: %s' % cap['why']}
+            return
+        body = req.media if isinstance(req.media, dict) else {}
+        specs = body.get('specs')
+        if not isinstance(specs, dict) or not specs:
+            resp.status = falcon.HTTP_422
+            resp.media = {'ok': False, 'error': 'specs {key: spec} is required'}
+            return
+        if len(specs) > MECH_MAX_SPECS:
+            resp.status = falcon.HTTP_413
+            resp.media = {'ok': False, 'error': 'at most WORKER_MAX_SPECS %d specs' % MECH_MAX_SPECS}
+            return
+        want = body.get('worker_sha256')
+        if want != cap['worker_sha256']:
+            resp.status = falcon.HTTP_409
+            resp.media = {'ok': False, 'error': 'the caller\'s assembly_worker (%s) is not this engine\'s (%s): '
+                                                'rebuild the image from the same framework' % (want, cap['worker_sha256'])}
+            return
+        done = {}
+        job = threading.Thread(target=lambda: done.update(zip(('status', 'media'), _mech_build(specs))), daemon=True)
+        job.start()
+        job.join(KEEPALIVE_S if KEEPALIVE_S > 0 else None)
+        if not job.is_alive():
+            resp.status = done.get('status', falcon.HTTP_500)
+            resp.media = done.get('media', {'ok': False, 'error': 'the build left no answer'})
+            return
+        resp.status = falcon.HTTP_200                 # still building: stream spaces, then the JSON (keep-alive)
+        resp.content_type = falcon.MEDIA_JSON
+        resp.set_header('X-Accel-Buffering', 'no')
+        resp.stream = _alive(job, done)
+
+
+def _alive(job, done):
+    while True:
+        job.join(KEEPALIVE_S)
+        if not job.is_alive():
+            break
+        yield b' '
+    media = dict(done.get('media', {'ok': False, 'error': 'the build left no answer'}))
+    if not str(done.get('status', '')).startswith('200'):
+        media['status'] = int(str(done.get('status', falcon.HTTP_500)).split()[0])
+    yield json.dumps(media).encode()
+
+
 app = falcon.App()
 app.add_route('/capability', CapabilityResource())
 app.add_route('/system-info', SystemInfoResource())
 app.add_route('/cad/import', ImportResource())
 app.add_route('/cad/export', ExportResource())
+app.add_route('/mech/assembly-build', MechAssemblyBuildResource())
