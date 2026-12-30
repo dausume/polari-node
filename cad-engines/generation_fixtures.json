@@ -1,0 +1,580 @@
+[
+  {
+    "plan": {
+      "schema": "polari.native-cad-plan.v1",
+      "units": "cm",
+      "nodes": [
+        {
+          "id": "compact-12789c4c2d6025c43a6876643b548b88d448ba07ba22c05bdb08dfbe1963b2ef-base-blank",
+          "kind": "cylinder",
+          "parameters": {
+            "axis": "z",
+            "center": [
+              0,
+              0,
+              0.1
+            ],
+            "height": 0.2,
+            "radius": 0.35
+          }
+        },
+        {
+          "id": "compact-12789c4c2d6025c43a6876643b548b88d448ba07ba22c05bdb08dfbe1963b2ef-base-bore",
+          "kind": "cylinder",
+          "parameters": {
+            "axis": "z",
+            "center": [
+              0,
+              0,
+              0.1
+            ],
+            "height": 0.2,
+            "radius": 0.15
+          }
+        },
+        {
+          "id": "compact-12789c4c2d6025c43a6876643b548b88d448ba07ba22c05bdb08dfbe1963b2ef",
+          "kind": "csg",
+          "op": "difference",
+          "children": [
+            "compact-12789c4c2d6025c43a6876643b548b88d448ba07ba22c05bdb08dfbe1963b2ef-base-blank",
+            "compact-12789c4c2d6025c43a6876643b548b88d448ba07ba22c05bdb08dfbe1963b2ef-base-bore"
+          ]
+        }
+      ],
+      "root": "compact-12789c4c2d6025c43a6876643b548b88d448ba07ba22c05bdb08dfbe1963b2ef",
+      "recipe": {
+        "schema": "polari.compact-part.v1",
+        "family": "annular-spacer",
+        "units": "mm",
+        "parameters": {
+          "inner_diameter_mm": 3.0,
+          "outer_diameter_mm": 7.0,
+          "thickness_mm": 2.0
+        },
+        "features": []
+      },
+      "generator": "compact-primitives-1",
+      "geometry_revision": "12789c4c2d6025c43a6876643b548b88d448ba07ba22c05bdb08dfbe1963b2ef",
+      "interfaces": [
+        {
+          "id": "bottom",
+          "kind": "plane",
+          "origin_mm": [
+            0,
+            0,
+            0
+          ],
+          "axis": [
+            0,
+            0,
+            -1
+          ]
+        },
+        {
+          "id": "top",
+          "kind": "plane",
+          "origin_mm": [
+            0,
+            0,
+            2.0
+          ],
+          "axis": [
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "id": "axis",
+          "kind": "bore",
+          "origin_mm": [
+            0,
+            0,
+            0
+          ],
+          "axis": [
+            0,
+            0,
+            1
+          ],
+          "diameter_mm": 3.0,
+          "depth_mm": 2.0
+        }
+      ]
+    },
+    "volume_mm3": 62.83185307179586
+  },
+  {
+    "plan": {
+      "schema": "polari.native-cad-plan.v1",
+      "units": "cm",
+      "nodes": [
+        {
+          "id": "compact-04fb685d08570b77271f1dde02f864fcd83096a95119dd391a5db20a3c5c1f73-base-blank",
+          "kind": "box",
+          "parameters": {
+            "center": [
+              0,
+              0,
+              0.3
+            ],
+            "size": [
+              4.0,
+              2.0,
+              0.6
+            ]
+          }
+        },
+        {
+          "id": "compact-04fb685d08570b77271f1dde02f864fcd83096a95119dd391a5db20a3c5c1f73",
+          "kind": "csg",
+          "op": "union",
+          "children": [
+            "compact-04fb685d08570b77271f1dde02f864fcd83096a95119dd391a5db20a3c5c1f73-base-blank"
+          ]
+        }
+      ],
+      "root": "compact-04fb685d08570b77271f1dde02f864fcd83096a95119dd391a5db20a3c5c1f73",
+      "recipe": {
+        "schema": "polari.compact-part.v1",
+        "family": "drilled-plate",
+        "units": "mm",
+        "parameters": {
+          "width_mm": 40.0,
+          "height_mm": 20.0,
+          "thickness_mm": 6.0
+        },
+        "features": []
+      },
+      "generator": "compact-primitives-1",
+      "geometry_revision": "04fb685d08570b77271f1dde02f864fcd83096a95119dd391a5db20a3c5c1f73",
+      "interfaces": [
+        {
+          "id": "bottom",
+          "kind": "plane",
+          "origin_mm": [
+            0,
+            0,
+            0
+          ],
+          "axis": [
+            0,
+            0,
+            -1
+          ]
+        },
+        {
+          "id": "top",
+          "kind": "plane",
+          "origin_mm": [
+            0,
+            0,
+            6.0
+          ],
+          "axis": [
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    "volume_mm3": 4800.0
+  },
+  {
+    "plan": {
+      "schema": "polari.native-cad-plan.v1",
+      "units": "cm",
+      "nodes": [
+        {
+          "id": "compact-d55ec0d595bdf2bd944aad623280c9c47e86e504799e737535b1a96671a3de7e-base-blank",
+          "kind": "cylinder",
+          "parameters": {
+            "axis": "z",
+            "center": [
+              0,
+              0,
+              5.0
+            ],
+            "height": 10.0,
+            "radius": 0.4
+          }
+        },
+        {
+          "id": "compact-d55ec0d595bdf2bd944aad623280c9c47e86e504799e737535b1a96671a3de7e",
+          "kind": "csg",
+          "op": "union",
+          "children": [
+            "compact-d55ec0d595bdf2bd944aad623280c9c47e86e504799e737535b1a96671a3de7e-base-blank"
+          ]
+        }
+      ],
+      "root": "compact-d55ec0d595bdf2bd944aad623280c9c47e86e504799e737535b1a96671a3de7e",
+      "recipe": {
+        "schema": "polari.compact-part.v1",
+        "family": "solid-round-rod",
+        "units": "mm",
+        "parameters": {
+          "diameter_mm": 8.0,
+          "length_mm": 100.0
+        },
+        "features": []
+      },
+      "generator": "compact-round-rod-1",
+      "geometry_revision": "d55ec0d595bdf2bd944aad623280c9c47e86e504799e737535b1a96671a3de7e",
+      "interfaces": [
+        {
+          "id": "bottom",
+          "kind": "plane",
+          "origin_mm": [
+            0,
+            0,
+            0
+          ],
+          "axis": [
+            0,
+            0,
+            -1
+          ]
+        },
+        {
+          "id": "top",
+          "kind": "plane",
+          "origin_mm": [
+            0,
+            0,
+            100.0
+          ],
+          "axis": [
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "id": "axis",
+          "kind": "axial",
+          "origin_mm": [
+            0,
+            0,
+            0
+          ],
+          "axis": [
+            0,
+            0,
+            1
+          ],
+          "diameter_mm": 8.0,
+          "length_mm": 100.0
+        }
+      ]
+    },
+    "volume_mm3": 5026.548245743669
+  },
+  {
+    "plan": {
+      "schema": "polari.native-cad-plan.v1",
+      "units": "cm",
+      "nodes": [
+        {
+          "id": "compact-8bbae4d51c88e150564403916b8c6c43d4fb053b587ef25378808a0f62239d3f-base-blank",
+          "kind": "box",
+          "parameters": {
+            "center": [
+              0,
+              0,
+              5.0
+            ],
+            "size": [
+              2.0,
+              1.0,
+              10.0
+            ]
+          }
+        },
+        {
+          "id": "compact-8bbae4d51c88e150564403916b8c6c43d4fb053b587ef25378808a0f62239d3f-base-interior",
+          "kind": "box",
+          "parameters": {
+            "center": [
+              0,
+              0,
+              5.0
+            ],
+            "size": [
+              1.8,
+              0.8,
+              10.0
+            ]
+          }
+        },
+        {
+          "id": "compact-8bbae4d51c88e150564403916b8c6c43d4fb053b587ef25378808a0f62239d3f",
+          "kind": "csg",
+          "op": "difference",
+          "children": [
+            "compact-8bbae4d51c88e150564403916b8c6c43d4fb053b587ef25378808a0f62239d3f-base-blank",
+            "compact-8bbae4d51c88e150564403916b8c6c43d4fb053b587ef25378808a0f62239d3f-base-interior"
+          ]
+        }
+      ],
+      "root": "compact-8bbae4d51c88e150564403916b8c6c43d4fb053b587ef25378808a0f62239d3f",
+      "recipe": {
+        "schema": "polari.compact-part.v1",
+        "family": "rectangular-tube",
+        "units": "mm",
+        "parameters": {
+          "width_mm": 20.0,
+          "height_mm": 10.0,
+          "wall_mm": 1.0,
+          "length_mm": 100.0
+        },
+        "features": []
+      },
+      "generator": "compact-rectangular-tube-1",
+      "geometry_revision": "8bbae4d51c88e150564403916b8c6c43d4fb053b587ef25378808a0f62239d3f",
+      "interfaces": [
+        {
+          "id": "bottom",
+          "kind": "plane",
+          "origin_mm": [
+            0,
+            0,
+            0
+          ],
+          "axis": [
+            0,
+            0,
+            -1
+          ]
+        },
+        {
+          "id": "top",
+          "kind": "plane",
+          "origin_mm": [
+            0,
+            0,
+            100.0
+          ],
+          "axis": [
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "id": "inner-x-positive",
+          "kind": "plane",
+          "origin_mm": [
+            9.0,
+            0,
+            0
+          ],
+          "axis": [
+            -1,
+            0,
+            0
+          ]
+        },
+        {
+          "id": "inner-x-negative",
+          "kind": "plane",
+          "origin_mm": [
+            -9.0,
+            0,
+            0
+          ],
+          "axis": [
+            1,
+            0,
+            0
+          ]
+        },
+        {
+          "id": "inner-y-positive",
+          "kind": "plane",
+          "origin_mm": [
+            0,
+            4.0,
+            0
+          ],
+          "axis": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "id": "inner-y-negative",
+          "kind": "plane",
+          "origin_mm": [
+            0,
+            -4.0,
+            0
+          ],
+          "axis": [
+            0,
+            1,
+            0
+          ]
+        }
+      ]
+    },
+    "volume_mm3": 5600.0
+  },
+  {
+    "plan": {
+      "schema": "polari.native-cad-plan.v1",
+      "units": "cm",
+      "nodes": [
+        {
+          "id": "compact-3f603bed6f15af99e06ebf27db40bb219a4fcaef7cc53ec13c0bcd1bfc9ae2a4-base-blank",
+          "kind": "box",
+          "parameters": {
+            "center": [
+              0,
+              0,
+              0.3
+            ],
+            "size": [
+              4.0,
+              2.0,
+              0.6
+            ]
+          }
+        },
+        {
+          "id": "compact-3f603bed6f15af99e06ebf27db40bb219a4fcaef7cc53ec13c0bcd1bfc9ae2a4-feature-mount-A",
+          "kind": "cylinder",
+          "parameters": {
+            "axis": "z",
+            "center": [
+              -1.0,
+              0.0,
+              0.3
+            ],
+            "height": 0.6,
+            "radius": 0.15
+          }
+        },
+        {
+          "id": "compact-3f603bed6f15af99e06ebf27db40bb219a4fcaef7cc53ec13c0bcd1bfc9ae2a4-feature-mount-B",
+          "kind": "cylinder",
+          "parameters": {
+            "axis": "z",
+            "center": [
+              1.0,
+              0.0,
+              0.3
+            ],
+            "height": 0.6,
+            "radius": 0.15
+          }
+        },
+        {
+          "id": "compact-3f603bed6f15af99e06ebf27db40bb219a4fcaef7cc53ec13c0bcd1bfc9ae2a4",
+          "kind": "csg",
+          "op": "difference",
+          "children": [
+            "compact-3f603bed6f15af99e06ebf27db40bb219a4fcaef7cc53ec13c0bcd1bfc9ae2a4-base-blank",
+            "compact-3f603bed6f15af99e06ebf27db40bb219a4fcaef7cc53ec13c0bcd1bfc9ae2a4-feature-mount-A",
+            "compact-3f603bed6f15af99e06ebf27db40bb219a4fcaef7cc53ec13c0bcd1bfc9ae2a4-feature-mount-B"
+          ]
+        }
+      ],
+      "root": "compact-3f603bed6f15af99e06ebf27db40bb219a4fcaef7cc53ec13c0bcd1bfc9ae2a4",
+      "recipe": {
+        "schema": "polari.compact-part.v1",
+        "family": "drilled-plate",
+        "units": "mm",
+        "parameters": {
+          "width_mm": 40.0,
+          "height_mm": 20.0,
+          "thickness_mm": 6.0
+        },
+        "features": [
+          {
+            "id": "mount-A",
+            "kind": "through-hole",
+            "x_mm": -10.0,
+            "y_mm": 0.0,
+            "diameter_mm": 3.0
+          },
+          {
+            "id": "mount-B",
+            "kind": "through-hole",
+            "x_mm": 10.0,
+            "y_mm": 0.0,
+            "diameter_mm": 3.0
+          }
+        ]
+      },
+      "generator": "compact-primitives-1",
+      "geometry_revision": "3f603bed6f15af99e06ebf27db40bb219a4fcaef7cc53ec13c0bcd1bfc9ae2a4",
+      "interfaces": [
+        {
+          "id": "bottom",
+          "kind": "plane",
+          "origin_mm": [
+            0,
+            0,
+            0
+          ],
+          "axis": [
+            0,
+            0,
+            -1
+          ]
+        },
+        {
+          "id": "top",
+          "kind": "plane",
+          "origin_mm": [
+            0,
+            0,
+            6.0
+          ],
+          "axis": [
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "id": "mount-A",
+          "kind": "bore",
+          "origin_mm": [
+            -10.0,
+            0.0,
+            0
+          ],
+          "axis": [
+            0,
+            0,
+            1
+          ],
+          "diameter_mm": 3.0,
+          "depth_mm": 6.0
+        },
+        {
+          "id": "mount-B",
+          "kind": "bore",
+          "origin_mm": [
+            10.0,
+            0.0,
+            0
+          ],
+          "axis": [
+            0,
+            0,
+            1
+          ],
+          "diameter_mm": 3.0,
+          "depth_mm": 6.0
+        }
+      ]
+    },
+    "volume_mm3": 4715.176998353076
+  }
+]

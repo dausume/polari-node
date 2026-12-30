@@ -14,6 +14,8 @@ lies about what is installed):
   POST /cad/import   {filename, format, contentBase64}
                      -> {ok, volume, bbox, centroid, meshPoints,
                          triangles, parametricParams}
+  POST /cad/generate {schema,units,nodes,root,recipe,generator,geometry_revision,interfaces}
+                     -> native FCStd + digest + scoped save/reopen verification
   POST /cad/export   {format, meshPoints, triangles}
                      -> {ok, format, filename, contentType, contentBase64}
   POST /mech/assembly-build {specs, build_code_sha}     (mj-3, FreeCAD + the framework's assembly_worker baked in)
@@ -31,6 +33,8 @@ import json
 import os
 import subprocess
 import sys
+import math
+import re
 import threading
 
 import falcon
@@ -49,6 +53,9 @@ try:
     _FREECAD = True
 except Exception:
     _FREECAD = False
+
+
+_FREECAD_LOCK = threading.RLock()
 
 
 _TRIMESH_IMPORT = ('stl', 'obj', 'ply', 'gltf', 'glb', 'off')
@@ -78,6 +85,8 @@ def _capability():
         'trimesh': _TRIMESH, 'freecad': _FREECAD,
         'importFormats': importers, 'exportFormats': exporters,
         'mechAssemblyBuild': _mech_capability(),
+        'nativeGeneration': {'available': _FREECAD, 'schema': 'polari.native-cad-plan.v1', 'profileSchema': 'polari.native-profile-plan.v1', 'profilePreview': _FREECAD, 'railSchema': 'polari.native-rail-plan.v1',
+                             'formats': ['fcstd'] if _FREECAD else []},
         'note': 'trimesh is the always-on baseline; FreeCAD (WITH_FREECAD='
                 '1) adds FCStd + STEP.',
         # res-2: declared resource footprint (labeled; res-3 measures).
@@ -121,7 +130,8 @@ class ImportResource:
             resp.media = self._trimesh_import(data, fmt)
             return
         if fmt in _FREECAD_IMPORT and _FREECAD:
-            resp.media = self._freecad_import(data, fmt)
+            with _FREECAD_LOCK:
+                resp.media = self._freecad_import(data, fmt)
             return
         resp.status = falcon.HTTP_400
         resp.media = {'ok': False,
@@ -201,7 +211,8 @@ class ExportResource:
             resp.media = self._trimesh_export(points, faces, fmt)
             return
         if fmt in _FREECAD_EXPORT and _FREECAD:
-            resp.media = self._freecad_export(points, faces, fmt)
+            with _FREECAD_LOCK:
+                resp.media = self._freecad_export(points, faces, fmt)
             return
         resp.status = falcon.HTTP_400
         resp.media = {'ok': False,
@@ -275,6 +286,237 @@ class ExportResource:
                     'contentBase64': base64.b64encode(data).decode()}
         except Exception as e:
             return {'ok': False, 'error': f'freecad export failed: {e}'}
+
+
+# Compact generation deliberately accepts a shallow declarative plan, not Python,
+# files, expressions, imported document references or family-specific formulas.
+_GENERATION_MAX_BYTES = 65536
+_GENERATION_MAX_ARTIFACT = 16 * 1024 * 1024
+
+
+def _canonical(value):
+    return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False)
+
+
+def _validate_profile_plan(body):
+    from pathlib import Path
+    from profile_adapters import analytic_profile as profile
+    fields={'schema','units','analytic_profile','recipe','generator','geometry_revision','interfaces'}
+    if not isinstance(body,dict) or set(body)!=fields or body['units']!='mm' or body['generator']!='compact-voron-deck-1':
+        raise ValueError('Unsupported native profile plan')
+    recipe=body['recipe']
+    if not isinstance(recipe,dict) or set(recipe)!={'schema','family','units','parameters','features'} or recipe['schema']!='polari.compact-part.v1' or recipe['family']!='voron-deck-panel' or recipe['units']!='mm' or recipe['features']!=[]:
+        raise ValueError('Only the bounded deck recipe is supported')
+    p=recipe['parameters']
+    if not isinstance(p,dict) or set(p)!={'thickness_mm'}:raise ValueError('Deck thickness required')
+    t=p['thickness_mm']
+    if isinstance(t,bool) or not isinstance(t,(int,float)) or not .5<=t<=12:raise ValueError('Deck thickness outside 0.5 to 12 mm')
+    raw=(Path(__file__).with_name('profile_adapters')/'profile_recipes'/'deck.json').read_bytes()
+    if hashlib.sha256(raw).hexdigest()!='d4f707427125820033edc0f816bb500f4ade827297209c4752074756f45572b3':
+        raise ValueError('Pinned worker profile mismatch')
+    expected=profile.with_length(json.loads(raw),t)
+    if profile.normalize(body['analytic_profile'])!=expected:raise ValueError('Only the pinned deck profile is supported')
+    interfaces=[dict(id='bottom',kind='plane',origin_mm=[0,0,0],axis=[0,-1,0]),dict(id='top',kind='plane',origin_mm=[0,t,0],axis=[0,1,0])]
+    if body['interfaces']!=interfaces:raise ValueError('Deck datum metadata mismatch')
+    digest=hashlib.sha256(_canonical(dict(generator=body['generator'],recipe=recipe,analytic_profile=body['analytic_profile'])).encode()).hexdigest()
+    if body['geometry_revision']!=digest:raise ValueError('Profile geometry revision mismatch')
+    return body
+
+
+def _validate_rail_plan(body):
+    from profile_adapters import voron_profiles
+    fields={'schema','units','rail_definition','recipe','generator','geometry_revision','interfaces'}
+    if set(body)!=fields or body['units']!='mm' or body['generator']!='compact-voron-rail-1':
+        raise ValueError('Unsupported native rail plan')
+    r=body['recipe']
+    if not isinstance(r,dict) or set(r)!={'schema','family','units','parameters','features'} or r['schema']!='polari.compact-part.v1' or r['family']!='voron-mgn7-rail' or r['units']!='mm' or r['features']!=[]:
+        raise ValueError('Only the bounded rail recipe is supported')
+    recipe=voron_profiles.default_recipe('voron-mgn7-rail');recipe['parameters']=r['parameters']
+    expected=voron_profiles.compile_recipe(recipe)
+    if body['rail_definition']!=expected or body['interfaces']!=expected['features']:
+        raise ValueError('Rail profile, cut pattern and feature identities must match the recipe')
+    digest=hashlib.sha256(_canonical(dict(generator=body['generator'],recipe=r,rail_definition=expected)).encode()).hexdigest()
+    if body['geometry_revision']!=digest:raise ValueError('Rail geometry revision mismatch')
+    return body
+
+
+def _profile_solid(body):
+    if body['schema']=='polari.native-rail-plan.v1':
+        from profile_adapters.voron_profiles import native_shape
+        return native_shape(body['rail_definition']['recipe'])
+    from profile_adapters import analytic_profile as profile
+    return profile.shape(body['analytic_profile'])
+
+
+def _validate_generation(body):
+    if isinstance(body,dict) and body.get('schema')=='polari.native-rail-plan.v1':
+        return _validate_rail_plan(body)
+    if isinstance(body,dict) and body.get('schema')=='polari.native-profile-plan.v1':
+        return _validate_profile_plan(body)
+    def keys(obj, fields):
+        if not isinstance(obj, dict) or set(obj) != set(fields):
+            raise ValueError('Generation plan has missing or unsupported fields')
+    def number(v, positive=False):
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or abs(v)>1000 or (positive and v<.001):
+            raise ValueError('Plan geometry outside finite supported cm range')
+    def vec(v, positive=False):
+        if not isinstance(v,list) or len(v)!=3:raise ValueError('Three-component vector required')
+        for n in v:number(n,positive)
+    keys(body,['schema','units','nodes','root','recipe','generator','geometry_revision','interfaces'])
+    if body['schema']!='polari.native-cad-plan.v1' or body['units']!='cm':
+        raise ValueError('Supported plan schema and cm units required')
+    if not isinstance(body['generator'],str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{0,79}',body['generator']):
+        raise ValueError('Invalid generator identity')
+    if not isinstance(body['recipe'],dict) or not isinstance(body['interfaces'],list) or not 2<=len(body['interfaces'])<=34:
+        raise ValueError('Recipe and bounded interface metadata required')
+    digest=hashlib.sha256(_canonical(dict(generator=body['generator'],recipe=body['recipe'])).encode()).hexdigest()
+    if body['geometry_revision']!=digest:raise ValueError('Geometry revision does not match recipe metadata')
+    nodes=body['nodes']
+    if not isinstance(nodes,list) or not 2<=len(nodes)<=34:raise ValueError('Plan requires 2 to 34 nodes')
+    seen=set()
+    for i,node in enumerate(nodes):
+        if not isinstance(node,dict):raise ValueError('Invalid node')
+        identity=node.get('id')
+        if not isinstance(identity,str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{0,159}',identity) or identity in seen:
+            raise ValueError('Unique bounded node IDs required')
+        kind=node.get('kind')
+        if i==len(nodes)-1:
+            keys(node,['id','kind','op','children'])
+            if kind!='csg' or node['op'] not in ('union','difference','intersection'):
+                raise ValueError('Only final shallow CSG node supported')
+            children=node['children']
+            if not isinstance(children,list) or not children or any(not isinstance(v,str) for v in children) or len(children)!=len(set(children)) or set(children)!=seen:
+                raise ValueError('Root must reference every primitive exactly once')
+            if node['op'] in ('difference','intersection') and len(children)<2:
+                raise ValueError('Boolean operation needs two or more primitives')
+            if body['root']!=identity:raise ValueError('Root must be final node')
+        else:
+            keys(node,['id','kind','parameters']);p=node['parameters']
+            if kind=='box':
+                keys(p,['size','center']);vec(p['size'],True);vec(p['center'])
+            elif kind=='cylinder':
+                keys(p,['radius','height','axis','center'])
+                # Radius is half a supported >=0.01 mm diameter.
+                number(p['radius']);number(p['height'],True);vec(p['center'])
+                if p['radius']<.0005 or p['axis']!='z':raise ValueError('Positive radius and local Z cylinder required')
+            else:raise ValueError('Only box and cylinder primitives supported')
+        seen.add(identity)
+    return body
+
+
+def _generate_native(body):
+    """Called only under the process-local FreeCAD lock; no client paths used."""
+    import tempfile
+    from pathlib import Path
+    doc=None;reopened=None
+    with tempfile.TemporaryDirectory(prefix='polari-cad-') as directory:
+        try:
+            doc=FreeCAD.newDocument('CompactGeneration')
+            objects={}
+            # Scale exactly once here: declarative shape coordinates are cm,
+            # native FreeCAD geometry and recorded semantic interfaces are mm.
+            scale=10.0
+            if body['schema'] in ('polari.native-profile-plan.v1','polari.native-rail-plan.v1'):
+                from profile_adapters import analytic_profile as profile
+                obj=doc.addObject('Part::Feature','NativeProfile')
+                obj.Shape=_profile_solid(body)
+                objects['profile']=obj
+            for node in body.get('nodes',[]):
+                kind=node['kind']
+                if kind in ('box','cylinder'):
+                    p=node['parameters'];center=[v*scale for v in p['center']]
+                    obj=doc.addObject('Part::Box' if kind=='box' else 'Part::Cylinder','Primitive')
+                    if kind=='box':
+                        size=[v*scale for v in p['size']]
+                        obj.Length,obj.Width,obj.Height=size
+                        obj.Placement.Base=FreeCAD.Vector(*[center[i]-size[i]/2 for i in range(3)])
+                    else:
+                        obj.Radius=p['radius']*scale;obj.Height=p['height']*scale
+                        obj.Placement.Base=FreeCAD.Vector(center[0],center[1],center[2]-obj.Height.Value/2)
+                    obj.Label=node['id'];objects[node['id']]=obj
+                else:
+                    children=[objects[k] for k in node['children']]
+                    result=children[0]
+                    for tool in children[1:]:
+                        operation={'union':'Part::Fuse','difference':'Part::Cut','intersection':'Part::Common'}[node['op']]
+                        obj=doc.addObject(operation,'Boolean');obj.Base=result;obj.Tool=tool;obj.Refine=True
+                        result=obj
+                    objects[node['id']]=result
+            result=objects[body.get('root','profile')];result.Label='Generated compact solid'
+            metadata={'CompactRecipe':_canonical(body['recipe']),'GeometryRevision':body['geometry_revision'],
+                      'InterfacesJSON':_canonical(body['interfaces']),'GenerationPlan':_canonical(body)}
+            for key,value in metadata.items():
+                result.addProperty('App::PropertyString',key,'Polari');setattr(result,key,value);result.setEditorMode(key,1)
+            doc.recompute()
+            if not result.Shape.isValid() or len(result.Shape.Solids)!=1 or result.Shape.Volume<=0:
+                raise ValueError('Plan did not produce one valid positive-volume solid')
+            reference=result.Shape.copy();object_name=result.Name
+            path=Path(directory)/'generated.FCStd'
+            doc.saveAs(str(path));FreeCAD.closeDocument(doc.Name);doc=None
+            reopened=FreeCAD.openDocument(str(path));reopened.recompute();candidate=reopened.getObject(object_name)
+            if candidate is None or not candidate.Shape.isValid() or len(candidate.Shape.Solids)!=1:
+                raise ValueError('Native round trip did not preserve a valid solid')
+            shape=candidate.Shape
+            if any(getattr(candidate,k)!=v for k,v in metadata.items()):raise ValueError('Native metadata round trip mismatch')
+            bounds=max(abs(getattr(reference.BoundBox,k)-getattr(shape.BoundBox,k)) for k in ['XMin','XMax','YMin','YMax','ZMin','ZMax'])
+            residuals=dict(volume_delta_mm3=abs(reference.Volume-shape.Volume),
+                           generated_minus_reopened_mm3=reference.cut(shape).Volume,
+                           reopened_minus_generated_mm3=shape.cut(reference).Volume)
+            if not math.isfinite(bounds) or bounds>1e-6 or any(not math.isfinite(v) or not 0<=v<=1e-6 for v in residuals.values()):
+                raise ValueError('Native round-trip geometry mismatch')
+            data=path.read_bytes()
+            if len(data)>_GENERATION_MAX_ARTIFACT:raise ValueError('Native artifact exceeds supported size')
+            return dict(ok=True,format='fcstd',filename='compact-'+body['geometry_revision']+'.FCStd',
+                        contentType='application/octet-stream',contentBase64=base64.b64encode(data).decode(),
+                        sha256=hashlib.sha256(data).hexdigest(),geometry_revision=body['geometry_revision'],
+                        plan_sha256=hashlib.sha256(_canonical(body).encode()).hexdigest(),engine=dict(name='FreeCAD',version=FreeCAD.Version()),
+                        verification=dict(status='roundtrip-passed',scope='generated native FCStd save/reopen only',
+                            source_equivalence_checked=False,physical_qualification=False,bounds_max_delta_mm=bounds,
+                            length_tolerance_mm=1e-6,volume_tolerance_mm3=1e-6,**residuals))
+        finally:
+            if doc is not None:FreeCAD.closeDocument(doc.Name)
+            if reopened is not None:FreeCAD.closeDocument(reopened.Name)
+
+
+class GenerateResource:
+    def on_post(self, req, resp):
+        try:
+            raw=req.bounded_stream.read(_GENERATION_MAX_BYTES+1)
+            if len(raw)>_GENERATION_MAX_BYTES:raise ValueError('Generation plan exceeds 64 KiB')
+            body=_validate_generation(json.loads(raw))
+        except (ValueError,TypeError,KeyError,OverflowError,RecursionError) as exc:
+            resp.status=falcon.HTTP_400;resp.media=dict(ok=False,error=str(exc));return
+        if not _FREECAD:
+            resp.status=falcon.HTTP_503;resp.media=dict(ok=False,error='Native FreeCAD generation unavailable on this worker',capability=_capability());return
+        try:
+            with _FREECAD_LOCK:
+                resp.media=_generate_native(body)
+        except Exception as exc:
+            resp.status=falcon.HTTP_400;resp.media=dict(ok=False,error='Native generation failed: '+str(exc))
+
+
+class NativePreviewResource:
+    def on_post(self,req,resp):
+        try:
+            raw=req.bounded_stream.read(_GENERATION_MAX_BYTES+1)
+            if len(raw)>_GENERATION_MAX_BYTES:raise ValueError('Preview plan exceeds 64 KiB')
+            body=_validate_generation(json.loads(raw))
+            if body['schema'] not in ('polari.native-profile-plan.v1','polari.native-rail-plan.v1'):raise ValueError('Native preview requires a supported profile plan')
+        except (ValueError,TypeError,KeyError,OverflowError,RecursionError) as exc:
+            resp.status=falcon.HTTP_400;resp.media=dict(ok=False,error=str(exc));return
+        if not _FREECAD:
+            resp.status=falcon.HTTP_503;resp.media=dict(ok=False,error='Native FreeCAD preview unavailable');return
+        try:
+            from profile_adapters import analytic_profile as profile
+            with _FREECAD_LOCK:
+                solid=_profile_solid(body)
+                points,triangles=solid.tessellate(0.1)
+                if len(points)>200000 or len(triangles)>400000:raise ValueError('Native preview mesh exceeds limits')
+                resp.media=dict(ok=True,geometry_revision=body['geometry_revision'],
+                    plan_sha256=hashlib.sha256(_canonical(body).encode()).hexdigest(),shape_units='cm',
+                    mesh=dict(points=[[p.x/10,p.y/10,p.z/10] for p in points],triangles=[list(t) for t in triangles]))
+        except Exception as exc:
+            resp.status=falcon.HTTP_400;resp.media=dict(ok=False,error='Native preview failed: '+str(exc))
 
 
 class SystemInfoResource:
@@ -474,3 +716,5 @@ app.add_route('/system-info', SystemInfoResource())
 app.add_route('/cad/import', ImportResource())
 app.add_route('/cad/export', ExportResource())
 app.add_route('/mech/assembly-build', MechAssemblyBuildResource())
+app.add_route('/cad/generate', GenerateResource())
+app.add_route('/cad/preview', NativePreviewResource())
